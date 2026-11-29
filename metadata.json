@@ -1,0 +1,6 @@
+{
+  "name": "ApexGMS — Garage & Auto Repair Management",
+  "description": "Full-stack Garage & Auto Repair Management System for independent repair shops and multi-bay service centers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

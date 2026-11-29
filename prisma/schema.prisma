@@ -1,0 +1,537 @@
+// Comprehensive Prisma Schema for ApexGMS (Garage & Auto Repair Management System)
+// Note: In AI Studio Cloud SQL environments, runtime queries execute through Drizzle ORM (src/db/schema.ts).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum Role {
+  ADMIN
+  SERVICE_ADVISOR
+  MECHANIC
+  CUSTOMER
+}
+
+enum RepairOrderStatus {
+  DRAFT_ESTIMATE
+  PENDING_APPROVAL
+  APPROVED
+  IN_PROGRESS
+  WAITING_FOR_PARTS
+  QUALITY_CHECK
+  COMPLETED
+  INVOICED
+}
+
+enum RepairOrderPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum JobItemType {
+  PART
+  LABOR
+  SUBLET_FEE
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  DECLINED
+}
+
+enum InspectionCondition {
+  GREEN
+  YELLOW
+  RED
+}
+
+enum StockTransactionType {
+  PURCHASE_RESTOCK
+  RO_DEDUCTION
+  RO_RETURN
+  ADJUSTMENT
+}
+
+enum InvoiceStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+  VOID
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  MOBILE_MONEY
+  BANK_TRANSFER
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+}
+
+// ============================================================================
+// MULTI-TENANCY, USERS & SERVICE BAYS
+// ============================================================================
+
+model Shop {
+  id               Int       @id @default(autoincrement())
+  name             String
+  slug             String    @unique
+  email            String
+  phone            String
+  address          String
+  taxId            String?   @map("tax_id")
+  defaultTaxRate   Decimal   @default(8.25) @map("default_tax_rate") @db.Decimal(5, 2)
+  defaultLaborRate Decimal   @default(120.00) @map("default_labor_rate") @db.Decimal(10, 2)
+  currency         String    @default("USD")
+  roPrefix         String    @default("RO") @map("ro_prefix")
+  invoicePrefix    String    @default("INV") @map("invoice_prefix")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  users             User[]
+  bays              Bay[]
+  customers         Customer[]
+  vehicles          Vehicle[]
+  suppliers         Supplier[]
+  parts             Part[]
+  repairOrders      RepairOrder[]
+  invoices          Invoice[]
+  payments          Payment[]
+  notifications     NotificationLog[]
+
+  @@map("shops")
+}
+
+model User {
+  id             Int       @id @default(autoincrement())
+  uid            String    @unique
+  shopId         Int       @map("shop_id")
+  email          String    @unique
+  fullName       String    @map("full_name")
+  phone          String?
+  role           Role      @default(CUSTOMER)
+  specialty      String?
+  hourlyCostRate Decimal?  @map("hourly_cost_rate") @db.Decimal(10, 2)
+  isActive       Boolean   @default(true) @map("is_active")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  shop               Shop               @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  customerProfile    Customer?
+  advisedOrders      RepairOrder[]      @relation("ServiceAdvisorOrders")
+  assignedOrders     RepairOrder[]      @relation("MechanicOrders")
+  jobItems           JobItem[]
+  inspectionReports  InspectionReport[]
+  laborLogs          LaborLog[]
+  statusTransitions  RoStatusHistory[]
+  stockTransactions  StockTransaction[]
+  receivedPayments   Payment[]
+
+  @@index([shopId, role])
+  @@index([email])
+  @@map("users")
+}
+
+model Bay {
+  id        Int      @id @default(autoincrement())
+  shopId    Int      @map("shop_id")
+  name      String
+  bayType   String   @default("General Service") @map("bay_type")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  shop         Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  repairOrders RepairOrder[]
+
+  @@unique([shopId, name])
+  @@map("bays")
+}
+
+// ============================================================================
+// CUSTOMER & VEHICLE CRM
+// ============================================================================
+
+model Customer {
+  id        Int      @id @default(autoincrement())
+  shopId    Int      @map("shop_id")
+  userId    Int?     @unique @map("user_id")
+  fullName  String   @map("full_name")
+  phone     String
+  email     String?
+  address   String?
+  taxId     String?  @map("tax_id")
+  notes     String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  shop          Shop              @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  user          User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  vehicles      Vehicle[]
+  repairOrders  RepairOrder[]
+  invoices      Invoice[]
+  payments      Payment[]
+  notifications NotificationLog[]
+
+  @@index([shopId])
+  @@index([shopId, phone])
+  @@index([shopId, email])
+  @@map("customers")
+}
+
+model Vehicle {
+  id             Int      @id @default(autoincrement())
+  shopId         Int      @map("shop_id")
+  customerId     Int      @map("customer_id")
+  make           String
+  model          String
+  year           Int
+  licensePlate   String   @map("license_plate")
+  vin            String
+  engineType     String?  @map("engine_type")
+  color          String?
+  currentMileage Int      @default(0) @map("current_mileage")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  shop         Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  customer     Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  repairOrders RepairOrder[]
+  mileageLogs  MileageLog[]
+
+  @@unique([shopId, vin])
+  @@index([shopId, licensePlate])
+  @@index([customerId])
+  @@map("vehicles")
+}
+
+model MileageLog {
+  id            Int      @id @default(autoincrement())
+  shopId        Int      @map("shop_id")
+  vehicleId     Int      @map("vehicle_id")
+  repairOrderId Int?     @map("repair_order_id")
+  mileage       Int
+  notes         String?
+  recordedAt    DateTime @default(now()) @map("recorded_at")
+
+  vehicle     Vehicle      @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  repairOrder RepairOrder? @relation(fields: [repairOrderId], references: [id], onDelete: SetNull)
+
+  @@index([vehicleId, recordedAt])
+  @@map("mileage_logs")
+}
+
+// ============================================================================
+// INVENTORY & PARTS MANAGEMENT
+// ============================================================================
+
+model Supplier {
+  id          Int      @id @default(autoincrement())
+  shopId      Int      @map("shop_id")
+  name        String
+  contactName String?  @map("contact_name")
+  phone       String?
+  email       String?
+  address     String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  shop  Shop   @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  parts Part[]
+
+  @@index([shopId])
+  @@map("suppliers")
+}
+
+model Part {
+  id                Int      @id @default(autoincrement())
+  shopId            Int      @map("shop_id")
+  supplierId        Int?     @map("supplier_id")
+  sku               String
+  oemPartNumber     String?  @map("oem_part_number")
+  name              String
+  brand             String?
+  category          String
+  costPrice         Decimal  @map("cost_price") @db.Decimal(10, 2)
+  retailPrice       Decimal  @map("retail_price") @db.Decimal(10, 2)
+  stockQuantity     Int      @default(0) @map("stock_quantity")
+  lowStockThreshold Int      @default(5) @map("low_stock_threshold")
+  binLocation       String?  @map("bin_location")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  shop              Shop               @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  supplier          Supplier?          @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  jobItems          JobItem[]
+  stockTransactions StockTransaction[]
+
+  @@unique([shopId, sku])
+  @@index([shopId, stockQuantity])
+  @@index([shopId, oemPartNumber])
+  @@map("parts")
+}
+
+model StockTransaction {
+  id            Int                  @id @default(autoincrement())
+  shopId        Int                  @map("shop_id")
+  partId        Int                  @map("part_id")
+  repairOrderId Int?                 @map("repair_order_id")
+  performedById Int?                 @map("performed_by_id")
+  type          StockTransactionType
+  quantityDelta Int                  @map("quantity_delta")
+  balanceAfter  Int                  @map("balance_after")
+  notes         String?
+  createdAt     DateTime             @default(now()) @map("created_at")
+
+  part        Part         @relation(fields: [partId], references: [id], onDelete: Cascade)
+  repairOrder RepairOrder? @relation(fields: [repairOrderId], references: [id], onDelete: SetNull)
+  performedBy User?        @relation(fields: [performedById], references: [id], onDelete: SetNull)
+
+  @@index([partId, createdAt])
+  @@index([repairOrderId])
+  @@map("stock_transactions")
+}
+
+// ============================================================================
+// REPAIR ORDERS, JOB ITEMS & DIGITAL INSPECTION REPORTS
+// ============================================================================
+
+model RepairOrder {
+  id                    Int                 @id @default(autoincrement())
+  shopId                Int                 @map("shop_id")
+  roNumber              String              @map("ro_number")
+  customerId            Int                 @map("customer_id")
+  vehicleId             Int                 @map("vehicle_id")
+  serviceAdvisorId      Int?                @map("service_advisor_id")
+  mechanicId            Int?                @map("mechanic_id")
+  bayId                 Int?                @map("bay_id")
+  status                RepairOrderStatus   @default(DRAFT_ESTIMATE)
+  priority              RepairOrderPriority @default(NORMAL)
+  intakeMileage         Int                 @map("intake_mileage")
+  customerConcern       String              @map("customer_concern")
+  diagnosticNotes       String?             @map("diagnostic_notes")
+  internalNotes         String?             @map("internal_notes")
+  portalToken           String              @unique @map("portal_token")
+  estimatedCompletionAt DateTime?           @map("estimated_completion_at")
+  approvedAt            DateTime?           @map("approved_at")
+  startedAt             DateTime?           @map("started_at")
+  completedAt           DateTime?           @map("completed_at")
+  inventoryDeducted     Boolean             @default(false) @map("inventory_deducted")
+  createdAt             DateTime            @default(now()) @map("created_at")
+  updatedAt             DateTime            @updatedAt @map("updated_at")
+
+  shop              Shop               @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  customer          Customer           @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  vehicle           Vehicle            @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  serviceAdvisor    User?              @relation("ServiceAdvisorOrders", fields: [serviceAdvisorId], references: [id], onDelete: SetNull)
+  mechanic          User?              @relation("MechanicOrders", fields: [mechanicId], references: [id], onDelete: SetNull)
+  bay               Bay?               @relation(fields: [bayId], references: [id], onDelete: SetNull)
+  jobItems          JobItem[]
+  inspectionReports InspectionReport[]
+  laborLogs         LaborLog[]
+  statusHistory     RoStatusHistory[]
+  mileageLogs       MileageLog[]
+  stockTransactions StockTransaction[]
+  invoice           Invoice?
+  payments          Payment[]
+  notifications     NotificationLog[]
+
+  @@unique([shopId, roNumber])
+  @@index([shopId, status])
+  @@index([mechanicId, status])
+  @@index([vehicleId])
+  @@index([customerId])
+  @@map("repair_orders")
+}
+
+model JobItem {
+  id                Int            @id @default(autoincrement())
+  shopId            Int            @map("shop_id")
+  repairOrderId     Int            @map("repair_order_id")
+  itemType          JobItemType    @map("item_type")
+  partId            Int?           @map("part_id")
+  mechanicId        Int?           @map("mechanic_id")
+  description       String
+  quantity          Decimal        @default(1.00) @db.Decimal(10, 2)
+  unitPrice         Decimal        @map("unit_price") @db.Decimal(10, 2)
+  unitCost          Decimal        @default(0.00) @map("unit_cost") @db.Decimal(10, 2)
+  discountAmount    Decimal        @default(0.00) @map("discount_amount") @db.Decimal(10, 2)
+  taxable           Boolean        @default(true)
+  lineTotal         Decimal        @map("line_total") @db.Decimal(10, 2)
+  approvalStatus    ApprovalStatus @default(PENDING) @map("approval_status")
+  deductedFromStock Boolean        @default(false) @map("deducted_from_stock")
+  sortOrder         Int            @default(0) @map("sort_order")
+  createdAt         DateTime       @default(now()) @map("created_at")
+  updatedAt         DateTime       @updatedAt @map("updated_at")
+
+  repairOrder RepairOrder @relation(fields: [repairOrderId], references: [id], onDelete: Cascade)
+  part        Part?       @relation(fields: [partId], references: [id], onDelete: SetNull)
+  mechanic    User?       @relation(fields: [mechanicId], references: [id], onDelete: SetNull)
+
+  @@index([repairOrderId, sortOrder])
+  @@index([partId])
+  @@map("ro_line_items")
+}
+
+model InspectionReport {
+  id               Int                 @id @default(autoincrement())
+  shopId           Int                 @map("shop_id")
+  repairOrderId    Int                 @map("repair_order_id")
+  mechanicId       Int?                @map("mechanic_id")
+  category         String
+  itemName         String              @map("item_name")
+  condition        InspectionCondition @default(GREEN)
+  technicianNotes  String?             @map("technician_notes")
+  photoUrls        Json                @default("[]") @map("photo_urls")
+  customerApproved Boolean?            @map("customer_approved")
+  inspectedAt      DateTime            @default(now()) @map("inspected_at")
+
+  repairOrder RepairOrder @relation(fields: [repairOrderId], references: [id], onDelete: Cascade)
+  mechanic    User?       @relation(fields: [mechanicId], references: [id], onDelete: SetNull)
+
+  @@index([repairOrderId])
+  @@index([repairOrderId, condition])
+  @@map("dvi_inspections")
+}
+
+model LaborLog {
+  id            Int       @id @default(autoincrement())
+  shopId        Int       @map("shop_id")
+  repairOrderId Int       @map("repair_order_id")
+  mechanicId    Int       @map("mechanic_id")
+  description   String
+  hoursWorked   Decimal   @map("hours_worked") @db.Decimal(8, 2)
+  startedAt     DateTime? @map("started_at")
+  endedAt       DateTime? @map("ended_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  repairOrder RepairOrder @relation(fields: [repairOrderId], references: [id], onDelete: Cascade)
+  mechanic    User        @relation(fields: [mechanicId], references: [id], onDelete: Restrict)
+
+  @@index([repairOrderId])
+  @@index([mechanicId])
+  @@map("labor_logs")
+}
+
+model RoStatusHistory {
+  id            Int                @id @default(autoincrement())
+  shopId        Int                @map("shop_id")
+  repairOrderId Int                @map("repair_order_id")
+  fromStatus    RepairOrderStatus? @map("from_status")
+  toStatus      RepairOrderStatus  @map("to_status")
+  changedById   Int?               @map("changed_by_id")
+  notes         String?
+  createdAt     DateTime           @default(now()) @map("created_at")
+
+  repairOrder RepairOrder @relation(fields: [repairOrderId], references: [id], onDelete: Cascade)
+  changedBy   User?       @relation(fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([repairOrderId, createdAt])
+  @@map("ro_status_history")
+}
+
+// ============================================================================
+// INVOICING, PAYMENTS & NOTIFICATIONS
+// ============================================================================
+
+model Invoice {
+  id            Int           @id @default(autoincrement())
+  shopId        Int           @map("shop_id")
+  repairOrderId Int           @unique @map("repair_order_id")
+  customerId    Int           @map("customer_id")
+  invoiceNumber String        @map("invoice_number")
+  status        InvoiceStatus @default(UNPAID)
+  subtotal      Decimal       @db.Decimal(10, 2)
+  discountTotal Decimal       @default(0.00) @map("discount_total") @db.Decimal(10, 2)
+  taxRate       Decimal       @map("tax_rate") @db.Decimal(5, 2)
+  taxAmount     Decimal       @map("tax_amount") @db.Decimal(10, 2)
+  totalAmount   Decimal       @map("total_amount") @db.Decimal(10, 2)
+  amountPaid    Decimal       @default(0.00) @map("amount_paid") @db.Decimal(10, 2)
+  balanceDue    Decimal       @map("balance_due") @db.Decimal(10, 2)
+  issuedAt      DateTime      @default(now()) @map("issued_at")
+  dueAt         DateTime?     @map("due_at")
+  paidAt        DateTime?     @map("paid_at")
+  notes         String?
+
+  shop        Shop        @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  repairOrder RepairOrder @relation(fields: [repairOrderId], references: [id], onDelete: Restrict)
+  customer    Customer    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  payments    Payment[]
+
+  @@unique([shopId, invoiceNumber])
+  @@index([customerId])
+  @@index([shopId, status])
+  @@map("invoices")
+}
+
+model Payment {
+  id                Int           @id @default(autoincrement())
+  shopId            Int           @map("shop_id")
+  invoiceId         Int           @map("invoice_id")
+  repairOrderId     Int?          @map("repair_order_id")
+  customerId        Int?          @map("customer_id")
+  receivedById      Int?          @map("received_by_id")
+  receiptNumber     String        @map("receipt_number")
+  amount            Decimal       @db.Decimal(10, 2)
+  method            PaymentMethod
+  status            PaymentStatus @default(COMPLETED)
+  externalReference String?       @map("external_reference")
+  providerPayload   Json?         @map("provider_payload")
+  paidAt            DateTime      @default(now()) @map("paid_at")
+  notes             String?
+
+  shop        Shop         @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  invoice     Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  repairOrder RepairOrder? @relation(fields: [repairOrderId], references: [id], onDelete: SetNull)
+  customer    Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  receivedBy  User?        @relation(fields: [receivedById], references: [id], onDelete: SetNull)
+
+  @@unique([shopId, receiptNumber])
+  @@index([invoiceId])
+  @@index([repairOrderId])
+  @@index([customerId])
+  @@index([externalReference])
+  @@map("payments")
+}
+
+model NotificationLog {
+  id            Int                 @id @default(autoincrement())
+  shopId        Int                 @map("shop_id")
+  customerId    Int?                @map("customer_id")
+  repairOrderId Int?                @map("repair_order_id")
+  channel       NotificationChannel
+  recipient     String
+  subject       String?
+  message       String
+  status        String              @default("SENT")
+  providerId    String?             @map("provider_id")
+  sentAt        DateTime            @default(now()) @map("sent_at")
+
+  shop        Shop         @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  customer    Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  repairOrder RepairOrder? @relation(fields: [repairOrderId], references: [id], onDelete: SetNull)
+
+  @@index([repairOrderId])
+  @@map("notification_logs")
+}
